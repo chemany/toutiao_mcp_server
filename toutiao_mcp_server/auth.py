@@ -193,6 +193,146 @@ class TouTiaoAuth:
             if driver:
                 driver.quit()
     
+    def login_with_credentials(self, username: Optional[str] = None, password: Optional[str] = None) -> bool:
+        """
+        使用账号密码自动登录（Selenium）
+
+        Args:
+            username: 账号（手机号）
+            password: 密码
+
+        Returns:
+            bool: 登录是否成功
+        """
+        driver = None
+        try:
+            if not username or not password:
+                logger.error("登录失败：账号和密码不能为空")
+                return False
+
+            driver = self._setup_driver()
+            logger.info("正在打开今日头条登录页面...")
+
+            # 访问登录页面
+            driver.get(TOUTIAO_URLS['login'])
+
+            # 等待页面加载
+            wait = WebDriverWait(driver, SELENIUM_CONFIG['explicit_wait'])
+            time.sleep(3)
+
+            # 切换到密码登录模式（如果页面已处于密码登录模式则跳过）
+            switched = False
+            for selector in [
+                (By.XPATH, "//*[contains(text(), '密码登录')]"),
+                (By.CSS_SELECTOR, "[class*='password-login']"),
+            ]:
+                try:
+                    element = wait.until(EC.element_to_be_clickable(selector))
+                    element.click()
+                    logger.info("已切换到密码登录模式")
+                    switched = True
+                    time.sleep(2)
+                    break
+                except Exception:
+                    continue
+            if not switched:
+                logger.warning("未找到'密码登录'入口，页面可能已处于密码登录模式")
+
+            # 输入账号
+            account_entered = False
+            for selector in [
+                (By.CSS_SELECTOR, "input[name*='account']"),
+                (By.CSS_SELECTOR, "input[name*='username']"),
+                (By.CSS_SELECTOR, "input[placeholder*='请输入']"),
+                (By.CSS_SELECTOR, "input[type='text']"),
+            ]:
+                try:
+                    username_input = wait.until(EC.presence_of_element_located(selector))
+                    username_input.clear()
+                    username_input.send_keys(username)
+                    logger.info("账号已输入")
+                    account_entered = True
+                    break
+                except Exception:
+                    continue
+            if not account_entered:
+                raise Exception("未找到账号输入框")
+
+            # 输入密码
+            password_input = wait.until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, "input[type='password']"))
+            )
+            password_input.clear()
+            password_input.send_keys(password)
+            logger.info("密码已输入")
+
+            # 点击登录按钮
+            clicked = False
+            for selector in [
+                (By.XPATH, "//button[contains(text(), '登录')]"),
+                (By.XPATH, "//span[contains(text(), '登录')]"),
+                (By.CSS_SELECTOR, "[class*='login-btn']"),
+                (By.CSS_SELECTOR, "button[type='submit']"),
+            ]:
+                try:
+                    login_button = wait.until(EC.element_to_be_clickable(selector))
+                    login_button.click()
+                    logger.info("已点击登录按钮，等待登录完成...")
+                    clicked = True
+                    break
+                except Exception:
+                    continue
+            if not clicked:
+                raise Exception("未找到登录按钮")
+
+            # 检查是否登录成功（检查是否跳转到创作者中心）
+            success = False
+            wait_time = 60
+
+            for i in range(wait_time):
+                current_url = driver.current_url
+                logger.debug(f"当前URL: {current_url}")
+
+                # 检查是否跳转到创作者中心
+                if ('mp.toutiao.com/profile' in current_url or
+                    'creator.toutiao.com' in current_url or
+                    'mp.toutiao.com/dashboard' in current_url):
+                    success = True
+                    logger.info(f"检测到登录成功，跳转到: {current_url}")
+                    break
+
+                # 每30秒提示一次进度
+                if i % 30 == 0 and i > 0:
+                    logger.info(f"等待中... 已等待{i}秒")
+
+                time.sleep(1)
+
+            if success:
+                # 获取所有 Cookie
+                cookies = driver.get_cookies()
+                self._save_cookies(cookies)
+
+                # 更新 session 的 Cookie
+                for cookie in cookies:
+                    self.session.cookies.set(
+                        cookie['name'],
+                        cookie['value'],
+                        domain=cookie.get('domain', '.toutiao.com')
+                    )
+
+                logger.info("登录成功，已保存 Cookie")
+                return True
+            else:
+                logger.error("登录超时或失败")
+                return False
+
+        except Exception as e:
+            logger.error(f"登录过程出错: {e}")
+            return False
+        finally:
+            if driver:
+                driver.quit()
+
     def check_login_status(self) -> bool:
         """
         检查当前登录状态
